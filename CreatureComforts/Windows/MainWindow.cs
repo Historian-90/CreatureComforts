@@ -112,13 +112,14 @@ public sealed class MainWindow : Window, IDisposable
 
     private void DrawHeader()
     {
-        var enabled = Config.Enabled;
-        if (ImGui.Checkbox("Needs on", ref enabled))
+        var paused = !Config.Enabled;
+        if (ImGui.Checkbox("Pause needs", ref paused))
         {
-            Config.Enabled = enabled;
+            Config.Enabled = !paused;
             Config.Save();
         }
-        if (ImGui.IsItemHovered()) Tip("Turn off to pause every need and take the Moodles off.");
+        if (ImGui.IsItemHovered())
+            Tip("Freezes every need where it is and hides their Moodles and the mini display. Untick to carry on.");
 
         ImGui.SameLine();
         var hardcore = Config.Hardcore;

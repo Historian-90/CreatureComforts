@@ -54,6 +54,15 @@ public sealed class MoodlesBridge
     private List<MoodleData> othersSnapshot = [];
     private DateTime nextSnapshot = DateTime.MinValue;
 
+    /// <summary>
+    /// True once we've applied or removed anything on the current character. Any such call makes Moodles flag the
+    /// whole Moodles list for deletion at the next zone change, so we only ever call when we really have to.
+    /// </summary>
+    private bool touched;
+
+    /// <summary>Until when your other Moodles may need putting back (we had touched the character before a zone change).</summary>
+    private DateTime othersWipedUntil = DateTime.MinValue;
+
     /// <summary>How many checks in a row found everything we sent missing (for the "blocked" diagnosis).</summary>
     private int missingStreak;
 
@@ -82,6 +91,10 @@ public sealed class MoodlesBridge
             var zoned = me.Address != lastAddress || territory != lastTerritory;
             if (zoned)
             {
+                // A new character object: Moodles' flag (if any) went with the old one, and if we had set it,
+                // Moodles wiped the list, so your other Moodles need putting back.
+                if (touched) othersWipedUntil = now + TimeSpan.FromSeconds(20);
+                touched = false;
                 lastAddress = me.Address;
                 lastTerritory = territory;
                 settleUntil = now + TimeSpan.FromSeconds(20);
@@ -94,19 +107,25 @@ public sealed class MoodlesBridge
                 if (zoned || now >= nextLoadingCheck)
                 {
                     nextLoadingCheck = now + TimeSpan.FromSeconds(0.5);
-                    Restore(me, wanted, "loading");
+                    Restore(me, wanted, "loading", now < othersWipedUntil);
                 }
                 return;
             }
 
-            if (zoned) Restore(me, wanted, "zone change");
+            if (zoned || (now < othersWipedUntil && now >= nextLoadingCheck))
+            {
+                nextLoadingCheck = now + TimeSpan.FromSeconds(2);
+                Restore(me, wanted, "zone change", now < othersWipedUntil);
+            }
 
             var wantedIds = wanted.Select(w => w.Guid).ToHashSet();
             if (!cleanedUp)
             {
-                // Start clean, but gently: only take off our leftovers that aren't wanted any more. Ones that are
-                // still wanted get updated in place, which doesn't make Moodles show its "applied" pop-up again.
-                Remove(me, Needs.AllMoodleGuids.Where(g => !wantedIds.Contains(g)).ToList());
+                // Start clean, but gently: only take off our leftovers that are really there and aren't wanted any
+                // more. Ones still wanted get updated in place (no pop-up). If there's nothing to take off, don't
+                // call Moodles at all: even an empty remove flags the player's Moodles for wiping.
+                var present = OnMe(me).Keys.ToHashSet();
+                Remove(me, Needs.AllMoodleGuids.Where(g => present.Contains(g) && !wantedIds.Contains(g)).ToList());
                 sent.Clear();
                 cleanedUp = true;
             }
@@ -165,8 +184,12 @@ public sealed class MoodlesBridge
         }
     }
 
-    /// <summary>Puts back ours (and, if allowed, your own) Moodles that Moodles dropped.</summary>
-    private void Restore(IPlayerCharacter me, IReadOnlyList<WantedMoodle> wanted, string when)
+    /// <summary>
+    /// Puts back ours (and, if allowed, your own) Moodles that Moodles dropped. Your own are only put back when we
+    /// had touched the old character, because only then did Moodles wipe them (otherwise a missing one was
+    /// removed on purpose).
+    /// </summary>
+    private void Restore(IPlayerCharacter me, IReadOnlyList<WantedMoodle> wanted, string when, bool weCausedWipe)
     {
         var onMe = OnMe(me);
         var back = new List<string>();
@@ -179,13 +202,14 @@ public sealed class MoodlesBridge
             back.Add(w.Title);
         }
 
-        if (config.ProtectOtherMoodles)
+        if (config.ProtectOtherMoodles && weCausedWipe)
         {
             foreach (var m in othersSnapshot)
             {
                 if (onMe.ContainsKey(m.GUID)) continue;
                 // Applied as you, so Moodles' "party members" permission lets it through.
                 var data = m with { Applier = ApplierName(me) };
+                touched = true;
                 Plugin.PluginInterface.GetIpcSubscriber<MoodleData, nint, object>("Moodles.AddOrUpdateMoodleByDataByPtrV2")
                       .InvokeAction(data, me.Address);
                 back.Add(Clean(m.Title));
@@ -214,7 +238,9 @@ public sealed class MoodlesBridge
         if (me == null) return;
         try
         {
-            Remove(me, Needs.AllMoodleGuids.ToList());
+            // Only the ones really on the character: an empty remove still flags the Moodles list for wiping.
+            var present = OnMe(me).Keys.ToHashSet();
+            Remove(me, Needs.AllMoodleGuids.Where(present.Contains).ToList());
         }
         catch (Exception ex)
         {
@@ -236,8 +262,9 @@ public sealed class MoodlesBridge
     private static string ApplierName(IPlayerCharacter me) =>
         $"{me.Name.TextValue}@{me.HomeWorld.ValueNullable?.Name.ExtractText() ?? string.Empty}";
 
-    private static void Apply(IPlayerCharacter me, WantedMoodle w)
+    private void Apply(IPlayerCharacter me, WantedMoodle w)
     {
+        touched = true;
         MoodleData data = (MoodleVersion, w.Guid, (int)w.Icon, w.Title, w.Description, string.Empty,
             -1L, w.Positive ? Positive : Negative, Math.Max(1, w.Stacks), 0, 0u, Guid.Empty, 0,
             ApplierName(me), string.Empty, false);
@@ -245,9 +272,10 @@ public sealed class MoodlesBridge
               .InvokeAction(data, me.Address);
     }
 
-    private static void Remove(IPlayerCharacter me, List<Guid> guids)
+    private void Remove(IPlayerCharacter me, List<Guid> guids)
     {
         if (guids.Count == 0) return;
+        touched = true;
         Plugin.PluginInterface.GetIpcSubscriber<List<Guid>, nint, object>("Moodles.RemoveMoodlesByPtrV2")
               .InvokeAction(guids, me.Address);
     }

@@ -35,7 +35,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly WindowSystem windows = new("CreatureComforts");
     private readonly MainWindow mainWindow;
     private readonly HudWindow hudWindow;
-    private bool moodlesInUse = true;
+    /// <summary>Whether Moodles syncing ran this session (so switching Moodles off has something to clean up).</summary>
+    private bool moodlesInUse;
 
     public Plugin()
     {

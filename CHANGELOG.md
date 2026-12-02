@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.10
+- Fixed Creature Comforts causing your other Moodles to be wiped on the next zone change even when it wasn't showing any Moodles (for example with Show as set to Mini display, or needs paused). It now only talks to Moodles when it really has something to put on or take off.
+- Other Moodles are only put back after a zone change when Creature Comforts was the reason they were dropped.
+- "Needs on" is now "Pause needs", since it freezes your needs rather than turning the plugin off.
+
 ## 0.1.9
 - New "Show as" choice at the top of the window: Moodles, Mini display, or Both. With Mini display only, Creature Comforts takes its Moodles off and leaves Moodles alone entirely (Moodles isn't needed then).
 
